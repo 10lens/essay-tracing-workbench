@@ -17,7 +17,7 @@
   <header class="topbar">
     <div class="brandmark" aria-hidden="true"><span></span><span></span><span></span><i>✎</i></div>
     <div class="brand-copy">
-      <div class="eyebrow">ESSAY TRACING WORKBENCH <span class="version">WEB PREVIEW · v0.1.5</span></div>
+      <div class="eyebrow">ESSAY TRACING WORKBENCH <span class="version">WEB PREVIEW · v0.1.6</span></div>
       <h1>作文描摹工作台</h1>
       <p class="subhead">排好作文，预览格位，导出可打印的答题卡。</p>
     </div>
@@ -166,6 +166,23 @@
   </main>
 
   <footer class="app-footer"><span>作文描摹工作台 <span class="footer-separator">·</span> Web 版</span><span>由「旷淡」制作 <span class="footer-separator">·</span> 离线能力需首次联网加载</span></footer>
+  <section class="update-modal" id="updateModal" hidden aria-labelledby="updateTitle" aria-modal="true" role="dialog">
+    <div class="update-backdrop" data-close-update></div>
+    <div class="update-dialog">
+      <div class="update-eyebrow">ESSAY TRACING WORKBENCH · RELEASE NOTES</div>
+      <h2 id="updateTitle">版本更新</h2>
+      <div class="update-version" id="updateVersion">正在读取更新日志…</div>
+      <div class="update-content" id="updateContent" aria-live="polite"></div>
+      <div class="update-actions">
+        <button type="button" class="button button-quiet" id="closeUpdate">稍后再看</button>
+        <button type="button" class="button button-primary" id="confirmUpdate" hidden>立即更新并重新加载</button>
+        <button type="button" class="button button-primary" id="ackUpdate">我知道了</button>
+      </div>
+    </div>
+  </section>
+  <div class="update-available" id="updateAvailable" hidden role="status">
+    <span>发现新版本，更新已准备就绪。</span><button type="button" id="applyUpdate">立即更新</button>
+  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script>
     // Independent watchdog: keep a useful diagnostic visible even if the ES module

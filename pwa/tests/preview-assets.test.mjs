@@ -25,7 +25,7 @@ test('bundled Chinese Kai font and its license ship with the PWA', async () => {
   const html = await readFile(path.join(root, 'index.html'), 'utf8');
   assert.match(html, /arphic-kaiti-gb\.ttf\?v=015/);
   const sw = await readFile(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /essay-tracing-workbench-pwa-v8/);
+  assert.match(sw, /essay-tracing-workbench-pwa-v9/);
   // The large font is cached on its first successful request, not made a
   // mandatory atomic install asset that could block the whole PWA update.
   assert.doesNotMatch(sw, /LOCAL_FILES[\s\S]*?arphic-kaiti-gb\.ttf/);

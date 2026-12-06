@@ -6,6 +6,8 @@ import {
 const $ = id => document.getElementById(id);
 const LOCAL_KEY = "essay-tracing-workbench-draft-v1";
 const PREVIEW_DPI = 300;
+const APP_VERSION = "0.1.6";
+const RELEASE_SEEN_KEY = "essay-tracing-workbench-release-seen";
 const BUILTIN_FONT_FAMILY = "WorkbenchKai";
 let templatePdfBytes = null;
 let templateImage = null;
@@ -603,6 +605,99 @@ function bindEvents() {
   }, { passive: true });
 }
 
+
+function parseLatestRelease(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  const headingIndex = lines.findIndex(line => /^###\s+v\d+\.\d+\.\d+\b/.test(line.trim()));
+  if (headingIndex < 0) return null;
+  const title = lines[headingIndex].replace(/^###\s+/, "").trim();
+  const body = [];
+  for (let i = headingIndex + 1; i < lines.length && !/^###\s+v\d+\.\d+\.\d+\b/.test(lines[i].trim()); i++) {
+    const line = lines[i].trim();
+    if (line.startsWith("- ")) body.push(line.slice(2));
+  }
+  const version = title.match(/v(\d+\.\d+\.\d+)/)?.[1];
+  return version ? { version, title, items: body } : null;
+}
+
+function showReleaseDialog(release) {
+  const modal = $("updateModal");
+  if (!modal || !release) return;
+  $("updateVersion").textContent = release.title;
+  const content = $("updateContent");
+  content.replaceChildren();
+  const list = document.createElement("ul");
+  for (const item of release.items) {
+    const li = document.createElement("li");
+    li.textContent = item;
+    list.append(li);
+  }
+  if (!release.items.length) {
+    const p = document.createElement("p");
+    p.textContent = "本次版本说明暂未提供详细条目。";
+    content.append(p);
+  } else content.append(list);
+  modal.hidden = false;
+  document.body.classList.add("modal-open");
+  const close = () => {
+    modal.hidden = true;
+    document.body.classList.remove("modal-open");
+    localStorage.setItem(RELEASE_SEEN_KEY, release.version);
+  };
+  $("closeUpdate").onclick = close;
+  $("ackUpdate").onclick = close;
+  modal.querySelector("[data-close-update]").onclick = close;
+}
+
+async function loadReleaseNotes() {
+  try {
+    const response = await fetch(`./README.md?release=${APP_VERSION}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(`README 请求失败：${response.status}`);
+    const release = parseLatestRelease(await response.text());
+    if (!release) throw new Error("README.md 中没有找到版本更新日志");
+    // Only show notes for the deployed app version; this avoids presenting a future README prematurely.
+    if (release.version === APP_VERSION && localStorage.getItem(RELEASE_SEEN_KEY) !== release.version) {
+      showReleaseDialog(release);
+    }
+  } catch (error) {
+    console.warn("Release notes unavailable:", error);
+  }
+}
+
+let waitingWorker = null;
+let reloadingForWorker = false;
+function registerServiceWorkerUpdates() {
+  navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then(registration => {
+    const check = () => registration.update().catch(() => {});
+    check();
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
+    window.addEventListener("focus", check);
+    registration.addEventListener("updatefound", () => {
+      const worker = registration.installing;
+      if (!worker) return;
+      worker.addEventListener("statechange", () => {
+        if (worker.state === "installed" && navigator.serviceWorker.controller) {
+          waitingWorker = worker;
+          $("updateAvailable").hidden = false;
+        }
+      });
+    });
+    if (registration.waiting && navigator.serviceWorker.controller) {
+      waitingWorker = registration.waiting;
+      $("updateAvailable").hidden = false;
+    }
+  }).catch(error => console.warn("Service worker registration skipped:", error));
+
+  $("applyUpdate").addEventListener("click", () => {
+    if (waitingWorker) waitingWorker.postMessage("SKIP_WAITING");
+  });
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (reloadingForWorker) return;
+    reloadingForWorker = true;
+    location.reload();
+  });
+}
+
 async function initialize() {
   bindEvents();
   updateRangeLabels();
@@ -612,8 +707,9 @@ async function initialize() {
   if (!restored) setDefaultContent();
   // If opened as a standalone web app, the same responsive layout still follows viewport width and aspect ratio.
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-    navigator.serviceWorker.register("./sw.js").catch(error => console.warn("Service worker registration skipped:", error));
+    registerServiceWorkerUpdates();
   }
+  loadReleaseNotes();
   await loadTemplateAssets();
   await initialFontLoad;
   if (builtinFontLoaded) scheduleRender();

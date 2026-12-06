@@ -16,6 +16,6 @@ test('built-in Kai is explicitly loaded and verified before PDF rasterization', 
   assert.match(html, /rel="preload"[^>]*as="font"/);
   assert.match(html, /id="retryFont"/);
   const sw = await readFile(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /pwa-v8/);
+  assert.match(sw, /pwa-v9/);
   assert.doesNotMatch(sw, /cache\.addAll\(LOCAL_FILES[\s\S]*?arphic-kaiti-gb\.ttf/);
 });
