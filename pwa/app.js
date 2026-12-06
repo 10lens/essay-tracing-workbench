@@ -16,7 +16,9 @@ let currentFontFilename = "";
 let currentFontFace = null;
 let builtinFontLoaded = false;
 let builtinFontError = null;
+let builtinFontFace = null;
 let builtinFontPromise = null;
+let builtinFontAttempt = 0;
 let renderFrame = 0;
 let toastTimer = null;
 let lastComposition = null;
@@ -121,6 +123,8 @@ function updateRangeLabels() {
 }
 
 function updateFontStatus(extra = "") {
+  const retryButton = $("retryFont");
+  if (retryButton) retryButton.hidden = true;
   if (currentFontBytes) {
     $("fontStatus").textContent = `已加载本地字体：${currentFontFilename || "自定义字体"}。仅在当前设备使用，不会上传。`;
     return;
@@ -128,7 +132,10 @@ function updateFontStatus(extra = "") {
   const style = $("fontStyle").value;
   if (style === "kai") {
     if (builtinFontLoaded) $("fontStatus").textContent = "已使用随网页内置的中文楷体，电脑与手机字形一致。字体文件约 4.5 MB，仅需缓存一次。";
-    else if (builtinFontError) $("fontStatus").textContent = `内置楷体加载失败，暂时回退设备字体。${extra || builtinFontError}`;
+    else if (builtinFontError) {
+      $("fontStatus").textContent = `内置楷体加载失败，当前预览暂用设备字体。${extra || builtinFontError} 导出楷体时会先校验，不会静默混用。`;
+      if (retryButton) retryButton.hidden = false;
+    }
     else $("fontStatus").textContent = "正在加载随网页内置的中文楷体；加载完成后，预览与导出将使用同一字体。";
     return;
   }
@@ -137,17 +144,33 @@ function updateFontStatus(extra = "") {
 }
 
 async function loadBuiltinKaiFont() {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 20000);
+  let timeoutId = 0;
   try {
-    const fontUrl = new URL("./assets/arphic-kaiti-gb.ttf", document.baseURI).href;
-    const response = await fetch(fontUrl, { cache: "force-cache", signal: controller.signal });
-    if (!response.ok) throw new Error(`HTTP ${response.status}：${fontUrl}`);
-    const bytes = await response.arrayBuffer();
-    const face = new FontFace(BUILTIN_FONT_FAMILY, bytes, { style: "normal", weight: "400" });
-    await face.load();
+    if (!("FontFace" in window) || !document.fonts) {
+      throw new Error("当前浏览器不支持可靠的网页字体加载，请更新浏览器后重试。");
+    }
+    // The version query avoids reusing an incomplete/stale font resource from an
+    // older PWA cache on mobile Safari and installed home-screen apps.
+    builtinFontAttempt += 1;
+    const fontVersion = builtinFontAttempt === 1 ? "?v=015" : `?v=015&retry=${builtinFontAttempt}`;
+    const fontUrl = new URL(`./assets/arphic-kaiti-gb.ttf${fontVersion}`, document.baseURI).href;
+    const face = new FontFace(
+      BUILTIN_FONT_FAMILY,
+      `url("${fontUrl}") format("truetype")`,
+      { style: "normal", weight: "400", display: "block" }
+    );
+    const timeout = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error("楷体加载超过 30 秒。请检查网络后点重新加载字体。")), 30000);
+    });
+    await Promise.race([face.load(), timeout]);
+    if (face.status !== "loaded") throw new Error("浏览器没有完成楷体字体解码。");
     document.fonts.add(face);
-    await document.fonts.load(`12px "${BUILTIN_FONT_FAMILY}"`, "中文作文成长练习范文点评");
+    const loadedFaces = await document.fonts.load(`16px "${BUILTIN_FONT_FAMILY}"`, "汉字测试作文描摹");
+    if (face.status !== "loaded" || !loadedFaces.includes(face)) {
+      document.fonts.delete(face);
+      throw new Error("楷体文件已下载，但浏览器未能确认字体可用。");
+    }
+    builtinFontFace = face;
     builtinFontLoaded = true;
     builtinFontError = null;
     updateFontStatus();
@@ -155,13 +178,21 @@ async function loadBuiltinKaiFont() {
     return true;
   } catch (error) {
     builtinFontLoaded = false;
-    builtinFontError = error?.name === "AbortError" ? "字体下载超时；请检查网络并刷新。" : (error?.message || "字体文件不可用");
+    builtinFontFace = null;
+    builtinFontError = error?.message || "字体文件不可用";
     console.error("Built-in Kai font failed to load:", error);
     updateFontStatus();
     return false;
   } finally {
-    clearTimeout(timeoutId);
+    if (timeoutId) clearTimeout(timeoutId);
   }
+}
+
+function ensureBuiltinKaiFont() {
+  if (builtinFontLoaded && builtinFontFace?.status === "loaded") return Promise.resolve(true);
+  if (builtinFontPromise) return builtinFontPromise;
+  builtinFontPromise = loadBuiltinKaiFont().finally(() => { builtinFontPromise = null; });
+  return builtinFontPromise;
 }
 
 function evaluateComposition() {
@@ -308,8 +339,20 @@ async function exportPdf() {
   renderNow();
   if (!templatePdfBytes) throw new Error("答题卡 PDF 模板尚未加载完成，请稍后重试。");
   const { rows, info } = lastComposition || evaluateComposition();
+  const exportOptions = getOptions();
+  const exportFontFace = currentFontFace;
+  const exportUsesCustomFont = Boolean(currentFontBytes && exportFontFace);
   if (info.conflict || info.overflow) throw new Error("内容与点评区存在冲突或超出格数，请先根据预览下方的提示调整。 ");
-  if (!currentFontBytes && getOptions().fontStyle === "kai" && builtinFontPromise) await builtinFontPromise;
+  if (!exportUsesCustomFont && exportOptions.fontStyle === "kai") {
+    const fontReady = await ensureBuiltinKaiFont();
+    if (!fontReady || builtinFontFace?.status !== "loaded") {
+      throw new Error(`内置楷体尚未成功加载，已停止导出以避免混入系统字体。${builtinFontError || "请点字体状态处重新加载后再导出。"}`);
+    }
+  }
+  if (exportUsesCustomFont && exportFontFace.status !== "loaded") {
+    await exportFontFace.load();
+  }
+  await document.fonts.ready;
 
   const exportScale = PREVIEW_DPI / 72;
   const overlayCanvas = document.createElement("canvas");
@@ -318,8 +361,9 @@ async function exportPdf() {
   const overlayCtx = overlayCanvas.getContext("2d", { alpha: true });
   if (!overlayCtx) throw new Error("浏览器无法创建 PDF 导出画布。");
   overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-  await document.fonts.ready;
-  drawTextOverlay(overlayCtx, rows, getOptions(), overlayCanvas.width, overlayCanvas.height);
+  // Fonts have been explicitly loaded/verified above; now rasterize the exact
+  // same face used by the live preview into the PDF image layer.
+  drawTextOverlay(overlayCtx, rows, exportOptions, overlayCanvas.width, overlayCanvas.height);
   const overlayBlob = await canvasBlob(overlayCanvas);
   const overlayBytes = new Uint8Array(await overlayBlob.arrayBuffer());
 
@@ -497,15 +541,36 @@ function bindEvents() {
   }
   $("fontSize").addEventListener("input", updateRangeLabels);
   $("gray").addEventListener("input", updateRangeLabels);
-  $("fontStyle").addEventListener("change", () => { updateFontStatus(); scheduleRender(); });
+  $("fontStyle").addEventListener("change", () => {
+    updateFontStatus();
+    scheduleRender();
+    if ($("fontStyle").value === "kai" && !currentFontBytes && !builtinFontLoaded) {
+      ensureBuiltinKaiFont().then(() => scheduleRender());
+    }
+  });
+  $("retryFont").addEventListener("click", async () => {
+    const button = $("retryFont");
+    button.disabled = true;
+    button.textContent = "正在重新加载…";
+    try {
+      const ready = await ensureBuiltinKaiFont();
+      showToast(ready ? "内置楷体已重新加载。" : "楷体仍未能加载，请检查网络后再试。 ");
+      scheduleRender();
+    } finally {
+      button.disabled = false;
+      button.textContent = "重试加载内置楷体";
+      updateFontStatus();
+    }
+  });
   $("resetFont").addEventListener("click", () => {
     if (currentFontFace) document.fonts.delete(currentFontFace);
     currentFontFace = null;
     currentFontBytes = null;
     currentFontFilename = "";
     updateFontStatus();
+    if ($("fontStyle").value === "kai" && !builtinFontLoaded) ensureBuiltinKaiFont();
     scheduleRender();
-    showToast("已恢复网页内置楷体（楷体选项）；如选择宋体或黑体则会使用设备字体。 ");
+    showToast("已恢复内置楷体（楷体选项）；如选择宋体或黑体则会使用设备字体。 ");
   });
   $("critiquePlacement").addEventListener("change", () => {
     $("critiqueGapSetting").style.opacity = $("critiquePlacement").value === "bottom" ? ".45" : "1";
@@ -542,7 +607,7 @@ async function initialize() {
   bindEvents();
   updateRangeLabels();
   // Start font loading in parallel with the template image/PDF so the blank grid appears immediately.
-  builtinFontPromise = loadBuiltinKaiFont();
+  const initialFontLoad = ensureBuiltinKaiFont();
   const restored = restoreDraft();
   if (!restored) setDefaultContent();
   // If opened as a standalone web app, the same responsive layout still follows viewport width and aspect ratio.
@@ -550,7 +615,7 @@ async function initialize() {
     navigator.serviceWorker.register("./sw.js").catch(error => console.warn("Service worker registration skipped:", error));
   }
   await loadTemplateAssets();
-  await builtinFontPromise;
+  await initialFontLoad;
   if (builtinFontLoaded) scheduleRender();
   if (restored) showToast("已恢复本机上次编辑的内容。 ");
 }

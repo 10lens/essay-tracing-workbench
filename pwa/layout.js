@@ -170,10 +170,14 @@ function chooseFontFamily(style, customLoaded) {
   return '"WorkbenchKai", "KaiTi", "STKaiti", "Kaiti SC", "KaiTi_GB2312", "AR PL UKai CN", serif';
 }
 
-function textBaselineForCenter(ctx, character, centerY, fontPx) {
-  const metrics = ctx.measureText(character || "汉");
-  const ascent = metrics.actualBoundingBoxAscent || fontPx * 0.78;
-  const descent = metrics.actualBoundingBoxDescent || fontPx * 0.12;
+// Use one reference CJK glyph to calculate a row baseline. Measuring each actual
+// character independently makes punctuation and short glyphs jump vertically.
+export function textBaselineForCenter(ctx, centerY, fontPx) {
+  const metrics = ctx.measureText("汉");
+  const ascent = Number.isFinite(metrics.actualBoundingBoxAscent) && metrics.actualBoundingBoxAscent > 0
+    ? metrics.actualBoundingBoxAscent : fontPx * 0.78;
+  const descent = Number.isFinite(metrics.actualBoundingBoxDescent) && metrics.actualBoundingBoxDescent >= 0
+    ? metrics.actualBoundingBoxDescent : fontPx * 0.12;
   return centerY + (ascent - descent) / 2;
 }
 
@@ -273,10 +277,12 @@ export function drawTextOverlay(ctx, rows, options, canvasWidth, canvasHeight) {
     ctx.font = `${fontPx}px ${chooseFontFamily(options.fontStyle, options.customFontLoaded)}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
+    // Compute the baseline once per row, not once per glyph. Every character in
+    // the same printed line therefore shares an identical typographic baseline.
+    const baselineY = textBaselineForCenter(ctx, centerY, fontPx);
     row.cells.forEach((character, cellIndex) => {
       if (!character || character.trim() === "") return;
       const centerX = (xStart + (cellIndex + 0.5) * CELL_WIDTH) * sx;
-      const baselineY = textBaselineForCenter(ctx, character, centerY, fontPx);
       ctx.fillText(character, centerX, baselineY);
     });
   }

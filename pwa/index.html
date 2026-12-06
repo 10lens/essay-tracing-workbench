@@ -9,6 +9,7 @@
   <link rel="icon" href="./assets/app-icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./assets/app-icon-180.png">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="preload" href="./assets/arphic-kaiti-gb.ttf?v=015" as="font" type="font/ttf" crossorigin>
   <title>作文描摹工作台 · Web 版</title>
   <script type="module" src="./app.js"></script>
 </head>
@@ -16,7 +17,7 @@
   <header class="topbar">
     <div class="brandmark" aria-hidden="true"><span></span><span></span><span></span><i>✎</i></div>
     <div class="brand-copy">
-      <div class="eyebrow">ESSAY TRACING WORKBENCH <span class="version">WEB PREVIEW</span></div>
+      <div class="eyebrow">ESSAY TRACING WORKBENCH <span class="version">WEB PREVIEW · v0.1.5</span></div>
       <h1>作文描摹工作台</h1>
       <p class="subhead">排好作文，预览格位，导出可打印的答题卡。</p>
     </div>
@@ -85,6 +86,7 @@
               <button id="resetFont" type="button" class="button button-quiet font-reset-button">恢复设备字体</button>
             </div>
             <div class="font-status" id="fontStatus">正在加载网页内置楷体，完成后电脑与手机将使用同一字形。</div>
+            <button id="retryFont" type="button" class="button button-quiet font-retry-button" hidden>重试加载内置楷体</button>
           </div>
         </div>
       </section>
